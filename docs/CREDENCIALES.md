@@ -6,7 +6,7 @@
 > nombres de buckets ni IDs de cuenta (el repo es público).
 > El valor de cada secreto vive en el gestor de contraseñas, en la entrada indicada en la columna "Entrada en el gestor".
 
-Última revisión: 27/11/2026 (migración Dualhook → Zernio, tarea 67) · Leyenda: ✅ confirmado · ❓ por completar · ⛔ revocada / fuera de uso
+Última revisión: 30/11/2026 (rotación de la llave S3 de imágenes, P-65) · Leyenda: ✅ confirmado · ❓ por completar · ⛔ revocada / fuera de uso
 
 ---
 
@@ -57,7 +57,7 @@ El archivo `.env` del stack concentra los secretos del servidor. Nunca va al rep
 | Zernio API | Header Auth | Llave amplia usada durante las pruebas en sandbox | API key `owly-n8n` de Zernio (toda la cuenta) | `OPTICA · Zernio · API key de Owly (todos los perfiles, revocar tras el día D)` | ❓ **revocar el 03/12/2026** si la semana es estable; luego borrar la credencial de n8n |
 | Anthropic account | Anthropic API | Owly (Haiku) y generación de copy | Consola de Anthropic | `XYBORG-INTERNO · Anthropic · API key óptica` | ❓ |
 | Google Gemini - optica-imagenes | Gemini API | Generación de imágenes (Nano Banana) | Google AI Studio / Cloud | `OPTICA · Gemini · Imágenes` | ❓ |
-| AWS S3 - optica-social-media | AWS | Subir imágenes públicas para Instagram | ❓ access keys de un usuario IAM dedicado | `OPTICA · AWS S3 · Imágenes redes` | ❓ confirmar usuario IAM y permisos mínimos |
+| AWS S3 - optica-social-media | AWS | Subir imágenes públicas para Instagram. La usa solo el nodo «Subir imagen a S3 (publica)» del workflow `optica-generador-imagenes` | Access key del usuario IAM dedicado `n8n-optica-social-images` (solo S3, solo el bucket de imágenes de redes). Llave activa terminada en `7CLJ` | `OPTICA · AWS S3 · Llave de n8n para subir imágenes de redes` (carpeta `OPTICA`) | ✅ rotada 30/11/2026 (P-65): la anterior (terminada en `PQWL`, creada 01/09/2026) fue borrada. Próxima rotación ~28/02/2027 (90 días), salvo que antes la tarea 80 elimine la llave pasando a un rol de AWS («AWS (Assume Role)» en n8n). **Cómo rotar:** crear 2.ª llave → guardarla en el gestor (ID y secreto) → cambiarla en n8n → probar con una subida REAL a S3 (el «Test connection» de n8n solo valida con STS, no prueba permisos de S3) → desactivar la vieja → repetir la prueba → confirmar en IAM (*Last used*) → borrar la vieja |
 | Postgres account | Postgres | Memoria y registros de Owly | Misma contraseña que `.env` | ver sección 1 | ✅ |
 | Telegram account | Telegram API | Avisos a la óptica, revisión de borradores y alertas | Token del bot (BotFather) | `OPTICA · Telegram · Bot avisos` | ❓ confirmar nombre del bot |
 | Notion account | Notion API | Banco de Contenido | Integración interna de Notion | `OPTICA · Notion · Integración Banco de Contenido` | ❓ |
