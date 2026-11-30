@@ -101,7 +101,7 @@ El archivo `.env` del stack concentra los secretos del servidor. Nunca va al rep
 - [ ] Completar los ❓
 - [x] Respaldar `N8N_ENCRYPTION_KEY` fuera del servidor (22/10/2026)
 - [ ] Revisar si `bot-optica` puede bajar de Admin a Employee
-- [ ] Revisar permisos mínimos del usuario IAM de S3 de imágenes
+- [x] Revisar permisos mínimos del usuario IAM de S3 de imágenes (29/09/2026, tarea 57b del manual / P-58b de XYborg: consola deshabilitada, sin grupos ni boundary, una sola política inline limitada al bucket de imágenes de redes con `PutObject`, `PutObjectAcl`, `GetObject` y `GetBucketLocation`; no toca el bucket de backups. Veredicto: mínimo privilegio razonable. Ajustes opcionales —quitar `s3:GetObject` y acotar a `optica/*`— quedan para la tarea 80)
 - [x] Probar una restauración real desde el backup de S3 (23/11/2026: 10/10 credenciales descifradas)
 - [x] Generar las API keys de Zernio y pasar Owly a Zernio (26/11/2026, tarea 67)
 - [ ] 03/12/2026: revocar `owly-n8n`, cancelar el plan de Dualhook y borrar de n8n las credenciales `Zernio API` y `DualHook Outbound`
