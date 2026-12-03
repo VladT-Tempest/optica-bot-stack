@@ -6,7 +6,7 @@
 > nombres de buckets ni IDs de cuenta (el repo es público).
 > El valor de cada secreto vive en el gestor de contraseñas, en la entrada indicada en la columna "Entrada en el gestor".
 
-Última revisión: 30/11/2026 (rotación de la llave S3 de imágenes, P-65) · Leyenda: ✅ confirmado · ❓ por completar · ⛔ revocada / fuera de uso
+Última revisión: 03/12/2026 (cierre de la tarea 67: llave amplia de Zernio revocada, credenciales de Dualhook y Zernio sandbox borradas de n8n) · Leyenda: ✅ confirmado · ❓ por completar · ⛔ revocada / fuera de uso
 
 ---
 
@@ -52,9 +52,9 @@ El archivo `.env` del stack concentra los secretos del servidor. Nunca va al rep
 | WhatsApp account | WhatsApp API | Owly envía mensajes (Cloud API) | Token **permanente** del usuario del sistema `bot-optica` (Meta Business) | `OPTICA · Meta bot-optica · Token WhatsApp Owly` | ✅ |
 | WhatsApp OAuth account | WhatsApp Trigger | Trigger de WhatsApp | App `optica-faq-bot` (App ID / App Secret) | `OPTICA · Meta app optica-faq-bot · App secret` | ❓ confirmar si se usa |
 | Meta Graph API - bot-opticasocial | Facebook Graph API | Publicación automática en Facebook e Instagram | Token del usuario del sistema `bot-opticasocial` | `OPTICA · Meta bot-opticasocial · Token publicación` | ✅ |
-| DualHook Outbound | Header Auth | Salida hacia Dualhook (bot viejo `optica-faq-bot` y despedida de `optica-cierre-inactividad`) | Llave `dh_live_` del panel de Dualhook | `OPTICA · Dualhook · Header outbound` | ⛔ **revocada el 26/11/2026** al desconectar Dualhook. La credencial queda en n8n solo como base de una reversa (exigiría una llave nueva). Borrarla después de cancelar el plan |
+| DualHook Outbound | Header Auth | Salida hacia Dualhook (bot viejo `optica-faq-bot` y despedida de `optica-cierre-inactividad`) | Llave `dh_live_` del panel de Dualhook | `OPTICA · Dualhook · Header outbound` (marcada «[CANCELADA 26/11/2026]») | ⛔ llave revocada el 26/11/2026 al desconectar Dualhook; **credencial borrada de n8n el 03/12/2026**, tras eliminar «Enviar despedida» y despublicar `optica-faq-bot` |
 | Zernio API (óptica) | Header Auth | **Producción:** los 3 nodos de envío de `optica-faq-bot-zernio` (Owly → pacientes) | API key `owly-n8n-optica` de Zernio, **restringida al perfil de la óptica y al permiso Messages** | `OPTICA · Zernio · API key de Owly (solo perfil óptica)` | ✅ en uso desde el 26/11/2026 |
-| Zernio API | Header Auth | Llave amplia usada durante las pruebas en sandbox | API key `owly-n8n` de Zernio (toda la cuenta) | `OPTICA · Zernio · API key de Owly (todos los perfiles, revocar tras el día D)` | ❓ **revocar el 03/12/2026** si la semana es estable; luego borrar la credencial de n8n |
+| Zernio API | Header Auth | Llave amplia usada durante las pruebas en sandbox | API key `owly-n8n` de Zernio (toda la cuenta) | `[REVOCADA 03/12/2026] OPTICA · Zernio · API key de Owly (todos los perfiles, sandbox)` | ⛔ llave revocada en Zernio el 03/12/2026 (último uso 25/11); **credencial borrada de n8n el mismo día** |
 | Anthropic account | Anthropic API | Owly (Haiku) y generación de copy | Consola de Anthropic | `XYBORG-INTERNO · Anthropic · API key óptica` | ❓ |
 | Google Gemini - optica-imagenes | Gemini API | Generación de imágenes (Nano Banana) | Google AI Studio / Cloud | `OPTICA · Gemini · Imágenes` | ❓ |
 | AWS S3 - optica-social-media | AWS | Subir imágenes públicas para Instagram. La usa solo el nodo «Subir imagen a S3 (publica)» del workflow `optica-generador-imagenes` | Access key del usuario IAM dedicado `n8n-optica-social-images` (solo S3, solo el bucket de imágenes de redes). Llave activa terminada en `7CLJ` | `OPTICA · AWS S3 · Llave de n8n para subir imágenes de redes` (carpeta `OPTICA`) | ✅ rotada 30/11/2026 (P-65): la anterior (terminada en `PQWL`, creada 01/09/2026) fue borrada. Próxima rotación ~28/02/2027 (90 días), salvo que antes la tarea 80 elimine la llave pasando a un rol de AWS («AWS (Assume Role)» en n8n). **Cómo rotar:** crear 2.ª llave → guardarla en el gestor (ID y secreto) → cambiarla en n8n → probar con una subida REAL a S3 (el «Test connection» de n8n solo valida con STS, no prueba permisos de S3) → desactivar la vieja → repetir la prueba → confirmar en IAM (*Last used*) → borrar la vieja |
@@ -90,9 +90,9 @@ El archivo `.env` del stack concentra los secretos del servidor. Nunca va al rep
 |---|---|---|---|---|
 | Cuenta de Zernio | Plataforma de la API de WhatsApp de Owly **desde el 26/11/2026** (reemplazó a Dualhook, tarea 67). La cuenta es de XYborg; la óptica es un perfil dentro de ella. *Zero content retention* activado para todo el equipo | Panel de Zernio (login con el correo administrativo del dominio XYborg) | `XYBORG-INTERNO · Zernio · Cuenta de la plataforma de mensajería` | ✅ |
 | API key `owly-n8n-optica` | Envíos de Owly. Restringida al perfil de la óptica y al permiso Messages | Panel de Zernio → credencial de n8n `Zernio API (óptica)` | `OPTICA · Zernio · API key de Owly (solo perfil óptica)` | ✅ en producción |
-| API key `owly-n8n` | Llave amplia (toda la cuenta) de las pruebas en sandbox | Panel de Zernio → credencial de n8n `Zernio API` | `OPTICA · Zernio · API key de Owly (todos los perfiles, revocar tras el día D)` | ❓ revocar el 03/12/2026 |
+| API key `owly-n8n` | Llave amplia (toda la cuenta) de las pruebas en sandbox | Panel de Zernio (la credencial de n8n `Zernio API` ya no existe) | `[REVOCADA 03/12/2026] OPTICA · Zernio · API key de Owly (todos los perfiles, sandbox)`: guarda solo una referencia, no la llave | ⛔ revocada el 03/12/2026 |
 | Secreto del webhook de Zernio | Firma HMAC (`X-Zernio-Signature`) de los eventos que llegan a `optica-faq-bot-zernio`. El workflow la valida **dentro de Postgres**: el secreto nunca pasa por n8n | Postgres, tabla `xyborg_secretos` (`nombre = 'zernio_webhook'`); el mismo valor en el webhook `owly-produccion` del panel de Zernio | `OPTICA · Zernio · Secreto del webhook` | ✅ |
-| Cuenta de Dualhook | Proveedor anterior de la API de WhatsApp | Panel de Dualhook | `OPTICA · Dualhook · Cuenta` | ⛔ desconectada el 26/11/2026. Plan pagado hasta el 06/12: **cancelar el 03/12/2026** si la semana es estable |
+| Cuenta de Dualhook | Proveedor anterior de la API de WhatsApp | Panel de Dualhook | `OPTICA · Dualhook · Cuenta` | ⛔ desconectada el 26/11/2026; **plan cancelado** antes del cobro del 06/12/2026 |
 
 ---
 
@@ -104,5 +104,6 @@ El archivo `.env` del stack concentra los secretos del servidor. Nunca va al rep
 - [x] Revisar permisos mínimos del usuario IAM de S3 de imágenes (29/09/2026, tarea 57b del manual / P-58b de XYborg: consola deshabilitada, sin grupos ni boundary, una sola política inline limitada al bucket de imágenes de redes con `PutObject`, `PutObjectAcl`, `GetObject` y `GetBucketLocation`; no toca el bucket de backups. Veredicto: mínimo privilegio razonable. Ajustes opcionales —quitar `s3:GetObject` y acotar a `optica/*`— quedan para la tarea 80)
 - [x] Probar una restauración real desde el backup de S3 (23/11/2026: 10/10 credenciales descifradas)
 - [x] Generar las API keys de Zernio y pasar Owly a Zernio (26/11/2026, tarea 67)
-- [ ] 03/12/2026: revocar `owly-n8n`, cancelar el plan de Dualhook y borrar de n8n las credenciales `Zernio API` y `DualHook Outbound`
+- [x] Revocar `owly-n8n`, cancelar el plan de Dualhook y borrar de n8n las credenciales `Zernio API` y `DualHook Outbound` (03/12/2026, cierre de la tarea 67)
+- [ ] Confirmar si `WhatsApp account` y `WhatsApp OAuth account` siguen en uso desde que Owly salió de Meta directo; si no, borrarlas
 - [x] Entradas de Zernio en Bitwarden (carpeta `OPTICA`), creadas el 24/11/2026
