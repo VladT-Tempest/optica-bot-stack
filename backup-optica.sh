@@ -34,7 +34,12 @@ for f in postgres.sql.gz stack.tar.gz n8n_data.tar.gz caddy_data.tar.gz caddy_co
   aws s3 cp "$WORK/$f" "s3://$BUCKET/$STAMP/$f" --only-show-errors
 done
 
-curl -fsS -m 15 -X POST -H "Content-Type: application/json" -d "{\"stamp\":\"$STAMP\"}" "$HOOK" > /dev/null || echo "AVISO: latido no enviado"
+# Latido con secreto compartido (HAL-15, 04/12/2026). El header va por stdin (-H @-) para que el
+# secreto no aparezca en la lista de procesos. Sin token, el webhook responde 403 y el watchdog
+# avisa al dia siguiente: es el comportamiento buscado (dead man's switch).
+TOKEN="$(leer_env BACKUP_HEARTBEAT_TOKEN)"
+[ -n "$TOKEN" ] || echo "AVISO: falta BACKUP_HEARTBEAT_TOKEN en $ENV_FILE (el latido sera rechazado)"
+printf 'X-Heartbeat-Token: %s\n' "$TOKEN" | curl -fsS -m 15 -X POST -H @- -H "Content-Type: application/json" -d "{\"stamp\":\"$STAMP\"}" "$HOOK" > /dev/null || echo "AVISO: latido no enviado"
 
 echo "OK $STAMP"
 du -sh "$WORK"/*.gz
