@@ -4,7 +4,7 @@
 
 > ℹ️ Los datos del cliente (nombre comercial, dirección, teléfono y personal) se han **anonimizado** en esta documentación. La arquitectura, el código y los aprendizajes son los reales.
 
-Bot de WhatsApp en **producción** para una óptica real en Colombia. Atiende pacientes por el **número oficial del negocio** mediante **coexistencia** (la app de WhatsApp Business y la Cloud API conviven en el mismo número): el equipo humano atiende en horario laboral desde la app, y **Owly** 🦉 —el asistente virtual con IA— atiende cuando la óptica está cerrada.
+Bot de WhatsApp en **producción** para una óptica real en Colombia. Atiende pacientes por el **número oficial del negocio** mediante **coexistencia** (la app de WhatsApp Business y la Cloud API conviven en el mismo número): el equipo humano atiende en horario laboral desde la app, y **Owly** 🦉 —el asistente virtual con IA— atiende cuando la óptica está cerrada. Desde diciembre de 2026 también responde los **mensajes directos de Instagram**, a cualquier hora.
 
 > Proyecto real, con cliente real, corriendo 24/7 sobre una sola instancia EC2 ARM. Este README documenta la arquitectura, las decisiones de diseño y —sobre todo— la **bitácora de problemas reales** encontrados y resueltos en el camino a producción.
 
@@ -13,26 +13,29 @@ Bot de WhatsApp en **producción** para una óptica real en Colombia. Atiende pa
 ## Arquitectura
 
 ```
-Paciente (WhatsApp) ⇄ Meta Cloud API
-                          │  webhooks (directo, Webhook Override)
+Paciente (WhatsApp · Instagram) ⇄ Meta
+                          │
                           ▼
-      Caddy (HTTPS, dominio propio) ─→ n8n (4 workflows)
+           Zernio (BSP · coexistencia · zero content retention)
+                          │  webhook firmado (HMAC)
+                          ▼
+      Caddy (HTTPS, dominio propio) ─→ n8n
                                       │
               ┌───────────────────────┼──────────────────────────┐
               ▼                       ▼                          ▼
       Postgres (pgvector)      Claude Haiku 4.5           Telegram Bot API
       · memoria de chat        (Anthropic API)            · handoff a humano
-      · sesiones/estado        cerebro conversacional     · paciente sin atender
-      · lista de personal                                 · fallos de workflow
-      · festivos oficiales
+      · sesiones/estado        cerebro conversacional     · urgencias 🔴
+      · personal y festivos    + guardias antes y         · fallos y vigías
+      · telemetría sin texto     después de la IA
                           envío de respuestas
                                       │
                                       ▼
-                     Dualhook (BSP · api.dualhook.com) ─→ Meta ─→ Paciente
+                         Zernio API ─→ Meta ─→ Paciente
 ```
 
 - **Infraestructura:** AWS EC2 **t4g.small (ARM/Graviton, 2 GiB)** · Ubuntu arm64 · Docker Compose (Caddy + n8n + Postgres/pgvector) · volumen gp3 de 30 GB · **dominio propio** con TLS automático (migrado desde sslip.io sin downtime, ver bitácora) · acceso por SSM Session Manager (sin SSH). El proyecto arrancó en una t3.micro; la migración a ARM está en la Fase 5.
-- **Coexistencia:** [Dualhook](https://dualhook.com) (Meta Tech Partner) habilita el Embedded Signup y el **Webhook Override**: los mensajes entrantes van **directo de Meta a n8n** (Dualhook no almacena mensajes); el envío sale por la API de Dualhook con una key propia.
+- **Coexistencia y canales:** desde el 26/11/2026 el BSP es [Zernio](https://zernio.com): el número se reconectó por Embedded Signup con coexistencia, Zernio entrega a n8n eventos **firmados** de WhatsApp e Instagram por un mismo webhook y el envío sale por su API con una llave restringida al perfil de la óptica. *Zero content retention* activo. Antes fue Dualhook: la Fase 3 cuenta esa etapa y la Fase 7, el cambio.
 - **Recepción gratuita:** el bot solo responde dentro de la ventana de servicio de 24 h de Meta (conversaciones iniciadas por el paciente) → costo de mensajería ≈ $0 a este volumen.
 
 ## Funcionalidades del bot
@@ -45,11 +48,15 @@ Paciente (WhatsApp) ⇄ Meta Cloud API
 | **Citas** | Valida fecha/hora contra franjas reales (incluye cierre de mediodía y última cita 1 h antes del cierre, con fecha actual inyectada en zona `America/Bogota`). **No agenda**: registra la solicitud y un asesor confirma. |
 | **Captura de datos** | Plantilla de agendamiento con **enlace a la política de privacidad ANTES de pedir datos** (Ley 1581). Distingue paciente nuevo vs. existente. Sin datos sensibles por chat (p. ej. grupo sanguíneo → se toma presencial). |
 | **Memoria por paciente** | Historial en Postgres por número, con **sesiones con caducidad**: `new` / `returning` / `continuing` (rotación de session key → un paciente que vuelve meses después no arrastra contexto viejo). |
-| **Handoff a humano** | Escala por: multimedia (fórmulas, comprobantes), petición explícita de asesor, o consultas de estado que solo el equipo conoce (marcador `##HANDOFF##` emitido por el LLM y detectado en n8n). Alerta por **Telegram** y pausa el bot 24 h **por paciente**. |
+| **Handoff a humano** | Escala por: multimedia (fórmulas, comprobantes), petición explícita de asesor, o consultas de estado que solo el equipo conoce (marcador `##HANDOFF##` emitido por el LLM y detectado en n8n). Alerta por **Telegram** y pausa el bot **por paciente**: 2 h si la óptica está abierta (o hasta 2 h después de la próxima apertura), 24 h si el paciente mandó multimedia. |
 | **Anti-cruce (echo-pausa)** | Si un humano responde desde la app, el webhook echo pausa al bot 2 h para ese paciente. Bot y asesor nunca se pisan. |
-| **Gate de horario** | El bot solo conversa **fuera del horario de atención**; en horario, el equipo atiende desde la app (alertas de Telegram activas siempre). |
+| **Gate de horario** | En WhatsApp el bot solo conversa **fuera del horario de atención**; en horario, el equipo atiende desde la app (alertas de Telegram activas siempre). En Instagram atiende **24/7**, porque ese buzón casi no se revisaba. |
+| **Instagram** | Mismo workflow con un adaptador por canal y una llave de sesión opaca `canal:id` (en Instagram no llega un teléfono). Por DM **no agenda ni pide datos**: deriva a WhatsApp, donde agenda el equipo. Facebook Messenger queda con una respuesta automática que remite a WhatsApp. |
+| **Urgencias visuales** | Una guardia determinística (regex, sin IA) revisa cada texto **antes** de cualquier pausa: químico en el ojo, algo clavado, golpe fuerte, pérdida súbita de visión, destellos, dolor fuerte con ojo rojo, niño con el ojo afectado… Avisa al equipo con un Telegram 🔴 URGENTE y responde un texto fijo aprobado por la optómetra que remite a urgencias. Sin diagnóstico ni primeros auxilios. |
+| **Guardias de entrada y salida** | Antes de la IA: quita marcas internas, recorta mensajes enormes y tapa números de tarjeta (Luhn) en lo que va a Anthropic y a la memoria. Después de la IA: bloquea montos que no están en la base de conocimiento, URLs fuera de lista blanca, fugas del prompt y falsas confirmaciones de cita (mensaje seguro + paso a humano); repara detalles de formato y registra el resto. Calibradas sobre el historial real antes de publicar. |
+| **Telemetría sin texto** | Cada turno deja una fila con ruta, canal, horario y códigos de guardrails, nunca el contenido; la sesión va con un seudónimo (`sha256` con sal secreta guardada en la base). Un agregado diario anónimo alimenta el tablero del CRM por una API de solo lectura. Dos vigías avisan si el registro se rompe. |
 | **Festivos automáticos** | Los 18 festivos colombianos se sincronizan solos desde la API pública **Nager.Date**, con los traslados de la Ley Emiliani ya aplicados (verificado en producción: la Asunción de 2026 llegó como lunes 17 de agosto, no como sábado 15). Un festivo cuenta como día cerrado: el bot **sí atiende** (el equipo no está) y **nunca agenda** citas en esa fecha. Cero mantenimiento manual. |
-| **De quién es el turno** | Cada 15 min, un workflow mira `last_seen` vs. `last_outbound_at` y decide: si la pelota es **nuestra** y lleva 30 min parada, alerta al equipo por Telegram; si la pelota es **del paciente** y lleva 6 h, envía la despedida y cierra la sesión. Una sola consulta decide ambos caminos. |
+| **De quién es el turno** | Cada 15 min, un workflow mira `last_seen` vs. `last_outbound_at` y decide: si la pelota es **nuestra** y lleva 30 min parada, alerta al equipo por Telegram; si la pelota es **del paciente** y lleva 6 h, cierra la sesión. Una sola consulta decide ambos caminos. La despedida automática se retiró en la migración a Zernio (diciembre de 2026). |
 | **Alertas de fallo** | Un *Error Workflow* central recoge cualquier excepción de los tres workflows productivos y la manda por Telegram con el nodo que falló, el mensaje y el enlace directo a la ejecución. Antes, un cron roto se descubría por casualidad. |
 | **Personal interno** | Números del equipo en tabla `optica_staff` (Postgres, **fuera del repo** por privacidad) → el bot los ignora por completo. |
 | **Formato WhatsApp** | Regla de estilo + saneo programático `**`→`*` para que la negrita renderice bien en WhatsApp. |
@@ -62,19 +69,26 @@ optica_sessions       -- estado por paciente: first_seen, last_seen, last_outbou
                       --   mode (bot|human), handoff_until, alerted_at, farewell_at, wa_user_id (BSUID de Meta)
 optica_staff          -- números internos que el bot ignora (privacidad: viven en BD, no en el workflow ni el repo)
 optica_festivos       -- festivos oficiales de Colombia (fecha PK, nombre); poblada automáticamente desde Nager.Date
+optica_solicitudes    -- cada paso a humano (tipo, estado, contactada_en): mide si el equipo atendió y cuánto tardó
+zernio_eventos        -- dedupe por id de evento y conteo por canal (sin remitente ni texto)
+owly_canal            -- interruptor por canal (WhatsApp, Instagram, Facebook)
+owly_eventos          -- telemetría: una fila por turno (ruta, canal, flags de guardrails), sin texto y con seudónimo
+owly_metricas_diarias -- agregado diario anónimo y permanente (contrato de telemetría con el CRM)
+owly_config           -- sal secreta del seudónimo (vive en la base, no en el workflow: el workflow termina en este repo)
 ```
 
 `SessionCheck` es una sola consulta que hace todo el trabajo de estado: upsert de la sesión, cálculo de `new/returning/continuing`, rotación de session key, `human_active`, `es_festivo` y la lista de festivos próximos. Una fuente de verdad para los gates y para el prompt.
 
 ## Workflows n8n
 
-1. **`optica-faq-bot`** (principal): Webhook (GET verificación + POST mensajes) → filtro (mensaje real + no-echo + no-staff) → `SessionCheck` (upsert de sesión + detección new/returning/continuing + `human_active`) → gate modo-humano → gate texto/no-texto → gate de horario → **AI Agent** (Claude Haiku 4.5 + Postgres Chat Memory) → detección `##HANDOFF##` → envío vía Dualhook. Ramas paralelas: escalamiento multimedia y echo-pausa.
-2. **`optica-cierre-inactividad`**: Schedule cada 15 min → una consulta que clasifica cada sesión en `alertar` o `cerrar` → `Switch` → Telegram (paciente sin atender hace 30 min) o despedida vía Dualhook (paciente sin responder hace 6 h). Los dos umbrales miden cosas distintas a propósito; ver la Fase 5 de la bitácora.
+1. **`optica-faq-bot-zernio`** (principal, desde el 26/11/2026): Webhook de Zernio → firma HMAC + dedupe (en Postgres) → canal habilitado → adaptador a la forma de Meta (WhatsApp e Instagram) → filtro (no-echo + no-staff) → `SessionCheck` → **guardia de urgencias** → gate modo-humano → gate texto/no-texto → gate de horario → **guardia de entrada** → **AI Agent** (Claude Haiku 4.5 + Postgres Chat Memory; un prompt por canal) → **guardia de salida** → detección `##HANDOFF##` → envío vía Zernio → telemetría. Ramas paralelas: escalamiento multimedia y echo-pausa. Reemplazó a `optica-faq-bot` (Dualhook).
+2. **`optica-cierre-inactividad`**: Schedule cada 15 min → una consulta que clasifica cada sesión en `alertar` o `cerrar` → Telegram (paciente sin atender hace 30 min) o cierre de la sesión (paciente sin responder hace 6 h). Los dos umbrales miden cosas distintas a propósito; ver la Fase 5 de la bitácora. La despedida por mensaje se retiró con la salida de Dualhook.
 3. **`optica-sync-festivos`**: Schedule mensual → Code (año actual + siguiente) → HTTP Request a `date.nager.at` → upsert idempotente en `optica_festivos`. Mensual y no anual a propósito: si una corrida falla, se recupera sola al mes siguiente.
 4. **`optica-error-handler`**: `Error Trigger` → Telegram. No tiene disparador propio: n8n lo invoca cuando cualquiera de los demás workflows productivos lanza una excepción (Settings → Error Workflow). Es la única razón por la que un fallo nocturno se entera alguien.
-5. **`optica-backup-watchdog`**: Webhook (recibe el latido del backup nocturno) → upsert en una tabla de latidos. En paralelo: Schedule diario → consulta de antigüedad → `IF` → Telegram. Es un *dead man's switch*: no vigila que algo falle, vigila que algo **siga ocurriendo**. Ver la Fase 6.
+5. **`optica-backup-watchdog`**: Webhook (recibe el latido del backup nocturno, **con secreto compartido en header** desde la Fase 7) → upsert en una tabla de latidos. En paralelo: Schedule diario → consulta de antigüedad → `IF` → Telegram. Es un *dead man's switch*: no vigila que algo falle, vigila que algo **siga ocurriendo**. Ver la Fase 6. Desde diciembre vigila también la telemetría: una rama diaria (¿el registro y el agregado corrieron?) y una alarma horaria (mensajes que entran sin dejar evento).
+6. **`optica-telemetria-diaria`** y **`optica-telemetria-get`**: cálculo diario del agregado anónimo (00:20, recalcula los tres días anteriores) y API GET de solo lectura, con llave propia, por donde lo lee el CRM.
 
-Los cuatro primeros llevan **sticky notes en el propio lienzo** con la lógica de cada rama y las trampas conocidas: el manual de operación no siempre está a mano cuando algo se rompe a las 2 a. m.
+Las capturas son anteriores a la migración a Zernio (noviembre de 2026). Los workflows llevan **sticky notes en el propio lienzo** con la lógica de cada rama y las trampas conocidas: el manual de operación no siempre está a mano cuando algo se rompe a las 2 a. m.
 
 ### Capturas del canvas
 
@@ -99,7 +113,10 @@ Este repositorio es **documentación de arquitectura**, no un despliegue listo p
 - Token **permanente** de Usuario del Sistema de Meta (nada de tokens de 24 h).
 - El LLM **no escribe SQL**: toda consulta va por nodos Postgres parametrizados.
 - Política de privacidad pública (HTTPS vía GitHub Pages) conforme a **Ley 1581 de 2012** y Decreto 1377: responsable identificado, datos sensibles, menores, plazos de consulta/reclamo. Consentimiento informado **antes** de la captura de datos.
-- Dualhook con arquitectura de **cero almacenamiento de mensajes** (webhooks directos Meta→servidor propio).
+- Zernio con *zero content retention* activo. Cada evento entrante se valida con su firma HMAC **dentro de Postgres** (el secreto nunca pasa por n8n) y se descarta si es duplicado.
+- La IA no recibe números de tarjeta ni marcas internas (guardia de entrada), y nada de lo que no esté en la base de conocimiento sale como precio o enlace (guardia de salida).
+- La telemetría nunca guarda texto: solo códigos y un seudónimo con sal secreta, que se borra a los 90 días.
+- El latido del backup exige un secreto compartido: nadie puede hacerle creer al watchdog que el backup corrió.
 - Números del personal y credenciales fuera del repositorio (BD + credenciales de n8n).
 - Separación deliberada entre **portafolio** (este repo, público y anonimizado) y **operación** (repo privado + servidor). Un mismo artefacto no puede ser a la vez vitrina y respaldo.
 
@@ -194,6 +211,24 @@ La fase en la que se descubrió que el respaldo del que presumía la Fase 5 llev
 | 🔴 La alerta nueva llegaba **a la mitad** de sus destinatarios | Al construir el workflow por código con el SDK de n8n, encadenar `.onTrue(nodoA).onTrue(nodoB)` **no suma dos ramas: la segunda llamada reemplaza a la primera**, y el primer nodo desaparece sin ningún error. El validador pasó limpio; la única señal fue que el conteo de nodos salió 6 en vez de 7, y se leyó como "quedó más limpio" | Nodo y conexión declarados explícitamente, y reverificado con una ejecución **real de producción**, no una prueba manual. Regla nueva: tras generar un workflow por código, contar los nodos del resultado contra los esperados. *Mismo patrón que el par `<…>` de la Fase 5: código que pasa la validación y construye algo distinto de lo escrito* |
 | El volumen de Caddy nunca había entrado en el backup | Se respaldaban la base, el stack y el volumen de n8n. El directorio con el certificado TLS, su llave y la cuenta ACME no estaba en la lista | Añadido al script — y verificado bajando el `.tar.gz` desde S3 y **listando su contenido**, no confiando en el "OK" de la subida. Sin él, una recuperación total deja el bot sin certificado, pidiéndole uno a Let's Encrypt con un límite de 5 por hostname cada 168 h |
 
+### Fase 7 — Nuevo proveedor, Instagram, guardrails y telemetría (noviembre–diciembre 2026)
+
+La fase en la que se cambió el motor con el carro andando, y se aprendió a medir antes de construir.
+
+| Problema | Causa raíz | Solución |
+|---|---|---|
+| Cambiar de BSP sin que los pacientes lo notaran | Mientras las dos plataformas estuvieran suscritas al mismo número, cada mensaje llegaría **dos veces** a n8n: no hay forma de correrlas en paralelo | Corte limpio **dentro del horario de atención** (cuando Owly calla y atiende el equipo): salida del BSP anterior por su propio panel, reconexión por el Embedded Signup de Zernio con coexistencia y, en n8n, firma HMAC validada en Postgres + descarte de duplicados por id de evento. Cero errores la tarde del corte; Owly respondió fuera de horario por Zernio esa misma noche |
+| El botón "Desconectar" de la app de WhatsApp Business | Podía tumbar la API del número también para el proveedor nuevo | No usarlo. *Antes de un corte, preguntar a los dos proveedores qué hace cada botón* |
+| Mensajes que Meta no puede mostrar llegaban a la IA como texto | Zernio los entrega con el texto literal `[Unsupported message]` | El adaptador los marca como no-texto → van a la rama humana, nunca a la IA. Encontrado y corregido el mismo día del corte |
+| Instagram no trae teléfono | Cada red entrega su propio ID de usuario | Adaptador por canal dentro del mismo workflow, con una llave de sesión opaca `canal:id` que nunca se confunde con un teléfono. Facebook se difirió: sería la tercera cuenta del plan y empezaría a cobrar |
+| Guardrails "por si acaso" | La tentación de construir defensas para problemas imaginados | **Medir sobre el historial antes de construir.** La guardia de salida se calibró con 599 respuestas reales (25 de 62 handoffs terminaban en una pregunta que nadie iba a contestar). La de entrada dio 0 casos en 612 mensajes y quedó como seguro mínimo. Los duplicados de handoff dieron 0 reales en 275 solicitudes y **no se construyeron** |
+| Una urgencia visual en una conversación en pausa caía en "Bot en silencio" | Con un humano a cargo, nada revisaba el mensaje: si escribía de noche, nadie lo veía hasta el día siguiente | Guardia determinística **antes** del gate de pausa, con señales y textos validados por la optómetra en una entrevista grabada (sin diagnóstico, sin primeros auxilios, nombrando el hospital de referencia). Probada con 38 frases, incluidas trampas como "golpe de calor" o "no veo la hora de tener mis lentes" |
+| No existía registro de lo que hace el bot | Las ejecuciones de n8n se borran a los 7 días (minimización de datos) y la memoria del chat no tiene hora | Telemetría sin texto: una fila por turno y un agregado diario anónimo que el CRM lee por una API con llave. *Moratoria*: ninguna purga ni anonimización nueva entra a producción hasta que la medición esté corriendo y vigilada |
+| Una alerta de Telegram habría fallado en silencio | En modo Markdown, el guion bajo de `owly_eventos` abre una cursiva que no se cierra → Telegram responde 400, y el nodo seguía de largo | `parse_mode` HTML. Regla: **toda alerta se prueba mandándola** |
+| Ejecutar por la API un workflow con varios disparadores escribió un latido de backup falso | n8n arranca por el **primer** disparador (el webhook del latido), no por el que uno quería probar | Latido real restaurado. Regla: las ramas de un workflow con varios disparadores se prueban en una sonda aparte |
+| Los tokens del modelo no se pueden leer desde el propio flujo | Un nodo de código solo ve la conexión `main`; la salida del sub-nodo del modelo viaja por otra | Las métricas reportan NULL ("no medido") en vez de un 0 falso. La lectura posterior desde los datos de ejecución queda pendiente |
+| Cualquiera que conociera la URL podía mandarle latidos falsos al watchdog | El webhook del latido era público | Secreto compartido en un header, enviado por stdin para que no aparezca en la lista de procesos. **Orden seguro:** primero el script empezó a mandarlo y solo después el webhook lo exigió. Sin el secreto: 403 |
+
 ---
 
 ## Lecciones aprendidas (las grandes)
@@ -214,6 +249,10 @@ La fase en la que se descubrió que el respaldo del que presumía la Fase 5 llev
 14. **Una migración mueve los datos; la capa operativa se queda.** El runbook de agosto restauró la base, los volúmenes y la configuración, y el sistema arrancó perfecto — y sin respaldos. El script de backup vivía en `/usr/local/bin` y su cron en el crontab de root: nada de eso estaba dentro de lo que el propio backup guardaba. Al inventariar una migración hay que contar también los scripts, los crons, las unidades de systemd y los permisos, no solo los datos. Es la lección 13 otra vez, con otro disfraz: lo que nunca se ha ejercitado no se sabe si está.
 15. **Un backup sin alerta de ausencia no es un backup, es una creencia.** El monitoreo por errores no puede detectar que algo dejó de existir: por construcción, no hay error que detectar, solo silencio — y el silencio se parece muchísimo a que todo va bien. Hace falta invertir la lógica con un *dead man's switch*: el trabajo emite una señal **solo si terminó bien**, y alguien grita cuando la señal no llega.
 16. **Instalar no es verificar, y la lista de cosas que verificar es más larga cada vez.** Un cron recién puesto se comprueba con una línea canario; un backup, listando el tar que produjo; una alerta, viéndola llegar. Las tres verificaciones de septiembre costaron minutos y las tres encontraron algo: el backup no existía, el cron nunca se había visto disparar, y la alerta llegaba a la mitad de los destinatarios.
+17. **Medir antes de construir un guardrail.** Tres guardias candidatas, tres resultados distintos: una se calibró con el historial real, otra quedó como seguro mínimo y la tercera no se construyó. Sin medir, las tres habrían salido iguales, y dos habrían tocado las piezas más delicadas del bot para resolver problemas que no existían.
+18. **Cambiar de proveedor es un corte, no una transición.** Dos plataformas suscritas al mismo número no conviven: duplican. El plan se diseña alrededor de una sola fuente de mensajes a la vez, con reversa y dentro de la ventana en que un humano cubre.
+19. **Al endurecer un endpoint, primero el cliente y después el servidor.** Si el servidor exige la credencial antes de que el cliente la mande, el endurecimiento se convierte en una caída. En el orden inverso, nunca hay un momento roto.
+20. **"No medido" no es cero.** Cuando una métrica empieza a medirse a mitad de la historia, la fecha de corte va en el código: NULL antes, valor después. Un cero que parece medido miente más que un hueco.
 
 ## Roadmap
 
@@ -225,14 +264,22 @@ La fase en la que se descubrió que el respaldo del que presumía la Fase 5 llev
 - [x] **Migración a t4g.small (ARM)** con restauración completa verificada; la instancia anterior queda apagada como plan de retorno.
 - [x] **Volúmenes de Caddy dentro del backup diario**, verificados listando el archivo descargado desde S3.
 - [x] **Watchdog de backup** con alerta de ausencia por Telegram, y kit de reinstalación viajando dentro del propio respaldo.
+- [x] **Cambio de BSP a Zernio** (corte limpio, firma HMAC validada en Postgres, dedupe, *zero content retention*).
+- [x] **Instagram** en el mismo workflow, con adaptador por canal.
+- [x] **Guardrails**: urgencias visuales validadas por la optómetra, guardia de entrada y guardia de salida.
+- [x] **Telemetría sin texto** con agregado diario, API para el CRM y dos vigías.
+- [x] **Latido del backup con secreto compartido.**
 - [ ] **Watchdog externo al host:** el actual vive en el mismo n8n que vigila, así que cubre el fallo que ocurrió pero no la pérdida total de la instancia.
 - [ ] Copia de los respaldos **fuera de AWS**: hoy el respaldo y la cuenta que lo contiene comparten destino.
 - [ ] Evaluar un swap file en la instancia nueva (la vieja tenía 2 GB; la nueva arrancó sin ninguno).
 - [ ] Migrar la lógica de `optica-cierre-inactividad` a una **función de Postgres**: hoy la query sobrevive gracias a la convención "cero `<`", y una convención frágil es deuda, no diseño.
-- [ ] Unificar las dos ventanas de handoff (2 h por echo del asesor vs. 24 h por `##HANDOFF##` del modelo).
+- [ ] Unificar las ventanas de handoff: el `##HANDOFF##` del modelo ya pausa 2 h (o hasta 2 h después de la próxima apertura) y el echo del asesor 2 h; la multimedia sigue en 24 h.
+- [ ] Facebook Messenger con Owly (se evalúa junto con el proveedor en enero de 2027).
+- [ ] Tokens del modelo en la telemetría (leerlos de los datos de ejecución) y etiquetas de intención del historial antes de cualquier purga.
+- [ ] Tablero de Owly en el CRM de XYborg.
 - [ ] Auditar el nodo `AI Agent` (desfase horario detectado, ver Fase 5).
 - [ ] Recuperar el permiso `whatsapp_business_management` en el token (requiere re-correr el Embedded Signup; **aplazado a propósito**: no aporta al alcance actual y el número está en producción).
-- [ ] Evaluar **Meta Business Agent** cuando llegue a Colombia (posible reemplazo del BSP).
+- [ ] Evaluar **Meta Business Agent** cuando llegue a Colombia.
 - [ ] HTTPS para el dominio principal de la óptica (Cloudflare).
 - [ ] WhatsApp Flows para captura estructurada de datos de agendamiento.
 - [ ] Refactor **multi-tenant** (un solo workflow + tabla `tenants`) para atender varios negocios.

@@ -27,15 +27,17 @@ después del backup, así que nunca se pisan.
 
 - **Cron:** `/etc/cron.d/optica-backup` → `/usr/local/bin/backup-optica.sh`
 - **Log:** `/var/log/backup-optica.log`
-- **Configuración:** lee `BACKUP_BUCKET` y `BACKUP_HEARTBEAT_URL` del `.env` del stack
+- **Configuración:** lee `BACKUP_BUCKET`, `BACKUP_HEARTBEAT_URL` y `BACKUP_HEARTBEAT_TOKEN` del `.env` del stack
   (el repo es público, así que esos datos no van en el script).
 - **Credenciales AWS:** ninguna en disco; usa el rol IAM de la instancia.
-- **Supervisión:** al terminar envía un latido a n8n; el workflow `optica-backup-watchdog`
-  avisa si el latido no llega.
+- **Supervisión:** al terminar envía un latido a n8n con el header `X-Heartbeat-Token`
+  (desde el 04/12/2026 el webhook lo exige: sin él responde 403); el workflow
+  `optica-backup-watchdog` avisa si el latido no llega. Para rotar el secreto, cambiarlo a la vez
+  en el `.env` y en la credencial Header Auth del webhook.
 - **Reinstalar:** `sudo bash install-backup.sh` (desde la carpeta del stack).
 - **Probar a mano:** `sudo /usr/local/bin/backup-optica.sh` → debe terminar en `OK <fecha>`
   y sin `AVISO: latido no enviado`.
-- Última corrida manual verificada: 26/10/2026.
+- Última corrida manual verificada: 04/12/2026 (con el secreto del latido; sin él, 403).
 
 ## 2. Reinicio dominical por parches
 
@@ -211,7 +213,7 @@ services:
   n8n:
     extra_hosts:
       - "bot.xyborgautomation.com:127.0.0.1"
-      - "api.dualhook.com:127.0.0.1"
+      - "zernio.com:127.0.0.1"
       - "api.telegram.org:127.0.0.1"
       - "api.anthropic.com:127.0.0.1"
       - "graph.facebook.com:127.0.0.1"
@@ -222,7 +224,7 @@ services:
       # + el host del bucket de imágenes de redes (ver la credencial de S3 en n8n)
 ```
 
-Si se agrega una integración nueva (p. ej. Zernio), **su dominio va en esta lista**.
+Si se agrega una integración nueva, **su dominio va en esta lista** (Zernio reemplazó a Dualhook el 26/11/2026).
 
 **8. Crear n8n sin arrancarlo y cargar su volumen:**
 
